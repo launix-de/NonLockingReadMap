@@ -1,5 +1,5 @@
 /*
-Copyright (C) 2024  Carl-Philip Hänsch
+Copyright (C) 2024-2026  Carl-Philip Hänsch
 
     This program is free software: you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -455,4 +455,51 @@ func TestPrintSizes(t *testing.T) {
 	t.Logf("empty NonBlockingBitMap ComputeSize = %d bytes", empty.ComputeSize())
 	empty.Set(63, true)
 	t.Logf("1-word NonBlockingBitMap ComputeSize = %d bytes", empty.ComputeSize())
+}
+
+// ComputeSize must observe the original atomic header while writes grow/reset
+// it; a value receiver copies that live header before its atomic Load.
+func TestComputeSizeConcurrentGrowthAndReset(t *testing.T) {
+	var bm NonBlockingBitMap
+	empty := bm.ComputeSize()
+	const words = 128
+	const rounds = 32
+	start := make(chan struct{})
+	var workers sync.WaitGroup
+	workers.Add(5)
+	go func() {
+		defer workers.Done()
+		<-start
+		for round := 0; round < rounds; round++ {
+			bm.Reset()
+			for word := uint(0); word < words; word++ {
+				bm.AtomicSet(word*64, true)
+			}
+		}
+	}()
+	for reader := 0; reader < 4; reader++ {
+		go func() {
+			defer workers.Done()
+			<-start
+			for sample := 0; sample < rounds*words; sample++ {
+				size := bm.ComputeSize()
+				if size < empty || size > empty+words*8 || (size-empty)%8 != 0 {
+					t.Errorf("invalid allocation snapshot: %d bytes (empty %d)", size, empty)
+					return
+				}
+			}
+		}()
+	}
+	close(start)
+	workers.Wait()
+	if got := bm.ComputeSize(); got != empty+words*8 {
+		t.Fatalf("complete allocation: got %d bytes, want %d", got, empty+words*8)
+	}
+	if got := bm.Count(); got != words {
+		t.Fatalf("accounting changed bitmap contents: got %d bits, want %d", got, words)
+	}
+	bm.Reset()
+	if got := bm.ComputeSize(); got != empty {
+		t.Fatalf("reset allocation: got %d bytes, want %d", got, empty)
+	}
 }

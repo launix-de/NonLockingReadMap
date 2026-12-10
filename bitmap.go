@@ -61,7 +61,9 @@ func NewBitMap() (result NonBlockingBitMap) {
 	return
 }
 
-func (b NonBlockingBitMap) ComputeSize() uint {
+// ComputeSize takes an atomic snapshot of the backing allocation. The bitmap
+// contains synchronization state and must never be copied after first use.
+func (b *NonBlockingBitMap) ComputeSize() uint {
 	dataptr := b.data.Load()
 	var sz uint = 8 /* atomic pointer */ + 24 /* resize lock */ + 16 /* allocation of slice */ + 24 /* slice */
 	if dataptr != nil {
